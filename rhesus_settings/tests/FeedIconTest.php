@@ -182,13 +182,125 @@ final class FeedIconTest extends TestCase
         $this->seedFeed(1, 42);
         $_SESSION['uid'] = 42;
         $_REQUEST = ['feed_id' => 1, 'url' => 'http://example.com/icon.png'];
-        UrlHelper::$next_result = "<html>not an image</html>";
+        UrlHelper::$next_result = "not an image, just some text";
 
         [$status, $content] = $this->plugin->fetchIconFromUrl();
 
         $this->assertSame(1, $status);
         $this->assertSame('ICON_INVALID_TYPE', $content['error']);
         $this->assertArrayHasKey('detected_type', $content);
+    }
+
+    // A site's page instead of an image: its favicon is used
+    public function testFetchIconFromAPageUsesThatSitesIcon(): void
+    {
+        $this->seedFeed(1, 42);
+        $_SESSION['uid'] = 42;
+        $_REQUEST = ['feed_id' => 1, 'url' => 'http://example.com/'];
+        UrlHelper::$responses = [
+            'http://example.com/' => '<html><head><link rel="icon" href="/i.png"></head></html>',
+            'http://example.com/i.png' => PNG_1PX,
+        ];
+
+        [$status] = $this->plugin->fetchIconFromUrl();
+
+        $this->assertSame(0, $status);
+        $this->assertSame(PNG_1PX, DiskCache::instance('feed-icons')->get('1'));
+    }
+
+    public function testFetchIconFromAPageWithNoIcon(): void
+    {
+        $this->seedFeed(1, 42);
+        $_SESSION['uid'] = 42;
+        $_REQUEST = ['feed_id' => 1, 'url' => 'http://example.com/'];
+        UrlHelper::$next_result = '<!DOCTYPE html><html><head></head></html>';
+
+        [$status, $content] = $this->plugin->fetchIconFromUrl();
+
+        $this->assertSame(1, $status);
+        $this->assertSame('NO_ICON_FOUND', $content['error']);
+        $this->assertFalse(DiskCache::instance('feed-icons')->exists('1'));
+    }
+
+    // --- findSiteIcon() ---
+
+    public function testFindSiteIconRequiresLogin(): void
+    {
+        $this->seedFeed(1, 42);
+        $_REQUEST = ['feed_id' => 1];
+
+        [$status, $content] = $this->plugin->findSiteIcon();
+
+        $this->assertSame(1, $status);
+        $this->assertSame('NOT_LOGGED_IN', $content['error']);
+    }
+
+    public function testFindSiteIconRejectsFeedOwnedByAnotherUser(): void
+    {
+        $this->seedFeed(1, 7, ['site_url' => 'http://example.com/']);
+        $_SESSION['uid'] = 42;
+        $_REQUEST = ['feed_id' => 1];
+
+        [$status, $content] = $this->plugin->findSiteIcon();
+
+        $this->assertSame(1, $status);
+        $this->assertSame('FEED_NOT_FOUND', $content['error']);
+    }
+
+    public function testFindSiteIconUsesTheFeedsSiteUrl(): void
+    {
+        $this->seedFeed(1, 42, ['site_url' => 'http://example.com/', 'feed_url' => 'http://example.com/feed']);
+        $_SESSION['uid'] = 42;
+        $_REQUEST = ['feed_id' => 1];
+        UrlHelper::$responses = [
+            'http://example.com/' => '<html><head><link rel="icon" href="/i.png"></head></html>',
+            'http://example.com/i.png' => PNG_1PX,
+        ];
+
+        [$status, $content] = $this->plugin->findSiteIcon();
+
+        $this->assertSame(0, $status);
+        $this->assertSame('http://example.com/i.png', $content['icon_url']);
+        $this->assertSame(PNG_1PX, DiskCache::instance('feed-icons')->get('1'));
+        $this->assertTrue($this->feedRow(1)->favicon_is_custom);
+    }
+
+    public function testFindSiteIconFallsBackToTheFeedUrlsHomePage(): void
+    {
+        $this->seedFeed(1, 42, ['site_url' => '', 'feed_url' => 'http://example.com/rss.xml']);
+        $_SESSION['uid'] = 42;
+        $_REQUEST = ['feed_id' => 1];
+        UrlHelper::$responses = ['http://example.com/favicon.ico' => PNG_1PX];
+
+        [$status] = $this->plugin->findSiteIcon();
+
+        $this->assertSame(0, $status);
+        $this->assertSame('http://example.com/', UrlHelper::$fetched[0]);
+    }
+
+    public function testFindSiteIconUsesAGivenUrl(): void
+    {
+        $this->seedFeed(1, 42, ['site_url' => 'http://example.com/']);
+        $_SESSION['uid'] = 42;
+        $_REQUEST = ['feed_id' => 1, 'url' => 'http://example.org/'];
+        UrlHelper::$responses = ['http://example.org/favicon.ico' => PNG_1PX];
+
+        [$status] = $this->plugin->findSiteIcon();
+
+        $this->assertSame(0, $status);
+        $this->assertNotContains('http://example.com/', UrlHelper::$fetched);
+    }
+
+    public function testFindSiteIconReportsNoIcon(): void
+    {
+        $this->seedFeed(1, 42, ['site_url' => 'http://example.com/']);
+        $_SESSION['uid'] = 42;
+        $_REQUEST = ['feed_id' => 1];
+
+        [$status, $content] = $this->plugin->findSiteIcon();
+
+        $this->assertSame(1, $status);
+        $this->assertSame('NO_ICON_FOUND', $content['error']);
     }
 
     // --- fetchIconFromUrl(): successful set ---

@@ -11,7 +11,8 @@
     },
     "autoload": {
         "classmap": [
-            "init.php"
+            "init.php",
+            "site_icon_finder.php"
         ]
     },
     "autoload-dev": {

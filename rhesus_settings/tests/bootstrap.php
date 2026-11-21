@@ -159,16 +159,27 @@ class UrlHelper
 {
     public static $next_result = false;
     public static string $fetch_last_error = 'mock fetch error';
+    public static string $fetch_effective_url = '';
+    // Per-URL results, checked before $next_result (URLs not listed get it)
+    public static array $responses = [];
+    /** @var string[] Every URL fetched, in order */
+    public static array $fetched = [];
 
     public static function reset(): void
     {
         self::$next_result = false;
         self::$fetch_last_error = 'mock fetch error';
+        self::$fetch_effective_url = '';
+        self::$responses = [];
+        self::$fetched = [];
     }
 
     public static function fetch(array $opts)
     {
-        return self::$next_result;
+        self::$fetched[] = $opts['url'];
+        self::$fetch_effective_url = $opts['url'];
+        return array_key_exists($opts['url'], self::$responses)
+            ? self::$responses[$opts['url']] : self::$next_result;
     }
 }
 

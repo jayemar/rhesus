@@ -1,4 +1,6 @@
 <?php
+require_once __DIR__ . '/site_icon_finder.php';
+
 class Rhesus_Settings extends Plugin {
 
     private $host;
@@ -27,6 +29,7 @@ class Rhesus_Settings extends Plugin {
         $host->add_api_method("getFeedSiteUrls", $this);
         $host->add_api_method("removeFeedIcon", $this);
         $host->add_api_method("fetchIconFromUrl", $this);
+        $host->add_api_method("findSiteIcon", $this);
         $host->add_api_method("importOpml", $this);
         $host->add_api_method("fetchFullContent", $this);
         $host->add_api_method("resolveSubscribeUrl", $this);
@@ -680,6 +683,88 @@ class Rhesus_Settings extends Plugin {
         } catch (Throwable $e) {
             Debug::log("Rhesus_Settings: feed icon backup sync failed: " . $e->getMessage());
         }
+        try {
+            $this->findMissingFeedIcons();
+        } catch (Throwable $e) {
+            Debug::log("Rhesus_Settings: finding missing feed icons failed: " . $e->getMessage());
+        }
+    }
+
+    // Feeds still showing the default icon after TT-RSS's own favicon lookup
+    // get another try with Rhesus_SiteIconFinder, which is more thorough (see
+    // site_icon_finder.php). A few feeds per pass, each retried weekly at
+    // most, since a site with no favicon at all won't grow one soon.
+    //
+    // A found icon is stored the way TT-RSS stores its own: not marked
+    // custom, so TT-RSS's 12-hourly refresh can still replace it if the
+    // site's icon changes (it only ever overwrites with a working icon).
+    const MISSING_ICON_FEEDS_PER_PASS = 3;
+    const MISSING_ICON_RETRY_DAYS = 7;
+
+    private function findMissingFeedIcons(): void {
+        $pdo = Db::pdo();
+        $pdo->exec("
+            CREATE TABLE IF NOT EXISTS ttrss_plugin_rhesus_icon_lookups (
+                feed_id INTEGER PRIMARY KEY REFERENCES ttrss_feeds(id) ON DELETE CASCADE,
+                looked_up_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                found_url TEXT
+            )
+        ");
+        $cache = DiskCache::instance('feed-icons');
+        // favicon_last_checked is set by TT-RSS's own lookup, so a new feed
+        // gets that first.
+        $rows = $pdo->query("SELECT f.id, f.feed_url, f.site_url
+            FROM ttrss_feeds f
+            LEFT JOIN ttrss_plugin_rhesus_icon_lookups l ON l.feed_id = f.id
+            WHERE f.favicon_is_custom IS NOT TRUE
+                AND f.favicon_last_checked > '1970-01-02'
+                AND (l.looked_up_at IS NULL
+                    OR l.looked_up_at < NOW() - INTERVAL '" . self::MISSING_ICON_RETRY_DAYS . " day')
+            ORDER BY l.looked_up_at NULLS FIRST, f.id")->fetchAll(PDO::FETCH_ASSOC);
+
+        $done = 0;
+        foreach ($rows as $row) {
+            if ($done >= self::MISSING_ICON_FEEDS_PER_PASS) break;
+            $id = (int)$row['id'];
+            if ($cache->exists((string)$id)) continue;
+            $done++;
+
+            $site = self::feedSiteUrl($row['site_url'], $row['feed_url']);
+            $found = $site !== '' && $this->validateFetchUrl($site) === null
+                ? $this->siteIconFinder(10)->find($site) : null;
+            if ($found && $cache->put((string)$id, $found['content'])) {
+                $pdo->prepare("UPDATE ttrss_feeds SET favicon_avg_color = NULL WHERE id = ?")->execute([$id]);
+                Debug::log("Rhesus_Settings: found icon for feed $id at {$found['url']}");
+            }
+            $pdo->prepare("INSERT INTO ttrss_plugin_rhesus_icon_lookups (feed_id, found_url) VALUES (?, ?)
+                ON CONFLICT (feed_id) DO UPDATE SET looked_up_at = CURRENT_TIMESTAMP, found_url = EXCLUDED.found_url")
+                ->execute([$id, $found['url'] ?? null]);
+        }
+    }
+
+    // The page to look for a feed's icon on: its site URL, or the feed URL's
+    // home page when the site URL is missing or not http(s).
+    public static function feedSiteUrl(?string $site_url, ?string $feed_url): string {
+        $site_url = trim((string)$site_url);
+        if (Rhesus_SiteIconFinder::origin($site_url)) return $site_url;
+        $root = Rhesus_SiteIconFinder::origin(trim((string)$feed_url));
+        return $root ? $root . '/' : '';
+    }
+
+    private function siteIconFinder(int $timeout = 0): Rhesus_SiteIconFinder {
+        $max_size = (int)Config::get(Config::MAX_FAVICON_FILE_SIZE);
+        return new Rhesus_SiteIconFinder(
+            function (string $url) use ($timeout, $max_size) {
+                // Pages can be larger than icons; icons are checked against
+                // $max_size by the finder itself.
+                $opts = ['url' => $url];
+                if ($timeout) $opts['timeout'] = $timeout;
+                $content = UrlHelper::fetch($opts);
+                return [$content, UrlHelper::$fetch_effective_url ?? $url];
+            },
+            fn(string $url) => $this->validateFetchUrl($url) === null,
+            $max_size
+        );
     }
 
     private function syncFeedIconBackups(): void {
@@ -812,12 +897,60 @@ class Rhesus_Settings extends Plugin {
             return [1, ["error" => "FETCH_FAILED", "message" => truncate_string(clean(UrlHelper::$fetch_last_error), 250, '…')]];
         }
 
+        // A web page rather than an image: use that site's icon
+        if (!Rhesus_SiteIconFinder::isAllowedImage($content) && preg_match('/<html|<head|<!doctype html/i', substr($content, 0, 4096))) {
+            $found = $this->siteIconFinder()->find($url);
+            if (!$found) {
+                return [1, ["error" => "NO_ICON_FOUND"]];
+            }
+            $content = $found['content'];
+        }
+
         $result = self::saveFeedIcon($feed, $content);
         if ($result['error']) {
             return [1, $result];
         }
 
         return [0, ["status" => "OK"]];
+    }
+
+    // Finds the favicon of a feed's site (see site_icon_finder.php) and sets
+    // it as the feed's icon. url is optional: the page to look on, default
+    // the feed's site URL (or its feed URL's home page).
+    // Called via: POST /tt-rss/api/ {"op":"findSiteIcon","sid":"...","feed_id":N,"url":"..."}
+    public function findSiteIcon(): array {
+        $feed_id = (int)($_REQUEST['feed_id'] ?? 0);
+        if (!$feed_id) {
+            return [1, ["error" => "MISSING_FEED_ID"]];
+        }
+        $uid = $_SESSION['uid'] ?? null;
+        if ($uid === null) {
+            return [1, ["error" => "NOT_LOGGED_IN"]];
+        }
+        $feed = ORM::for_table('ttrss_feeds')
+            ->where(['id' => $feed_id, 'owner_uid' => $uid])
+            ->find_one();
+        if (!$feed) {
+            return [1, ["error" => "FEED_NOT_FOUND"]];
+        }
+
+        $url = trim($_REQUEST['url'] ?? '') ?: self::feedSiteUrl($feed->site_url, $feed->feed_url);
+        if ($url === '') {
+            return [1, ["error" => "MISSING_URL"]];
+        }
+        if ($err = $this->validateFetchUrl($url)) {
+            return [1, ["error" => $err]];
+        }
+
+        $found = $this->siteIconFinder()->find($url);
+        if (!$found) {
+            return [1, ["error" => "NO_ICON_FOUND"]];
+        }
+        $result = self::saveFeedIcon($feed, $found['content']);
+        if ($result['error']) {
+            return [1, $result];
+        }
+        return [0, ["status" => "OK", "icon_url" => $found['url']]];
     }
 
     // Imports an OPML file supplied as a string.

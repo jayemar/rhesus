@@ -30,10 +30,7 @@
         </div>
 
         <div class="options-row">
-          <select v-model.number="catId" class="cat-select">
-            <option :value="0">Uncategorized</option>
-            <option v-for="cat in categories" :key="cat.id" :value="cat.id">{{ cat.title }}</option>
-          </select>
+          <CategorySelect ref="categorySelect" v-model="catId" :categories="categories" class="cat-select" />
           <input
             v-model="note"
             class="note-input"
@@ -46,7 +43,7 @@
 
       <div class="actions">
         <button class="btn-cancel" @click="$emit('cancel')">Cancel</button>
-        <button v-if="!loading && !error" class="btn-confirm" @click="$emit('confirm', catId, note)">Subscribe</button>
+        <button v-if="!loading && !error" class="btn-confirm" @click="confirm">Subscribe</button>
       </div>
     </div>
   </div>
@@ -54,6 +51,7 @@
 
 <script setup lang="ts">
 import { ref } from 'vue'
+import CategorySelect from './CategorySelect.vue'
 import type { FeedPreview } from '@/api/feeds'
 import type { ApiCategory } from '@/types/api'
 
@@ -63,10 +61,21 @@ defineProps<{
   preview: FeedPreview | null
   categories: ApiCategory[]
 }>()
-defineEmits<{ confirm: [catId: number, note: string]; cancel: [] }>()
+const emit = defineEmits<{ confirm: [catId: number, note: string]; cancel: [] }>()
 
 const catId = ref(0)
 const note = ref('')
+const categorySelect = ref<InstanceType<typeof CategorySelect> | null>(null)
+
+async function confirm() {
+  // A new category name typed but not yet entered
+  try {
+    await categorySelect.value?.commit()
+  } catch {
+    return // the name box shows the error
+  }
+  emit('confirm', catId.value, note.value)
+}
 
 function formatDate(unixSeconds: number): string {
   return new Date(unixSeconds * 1000).toLocaleDateString(undefined, {

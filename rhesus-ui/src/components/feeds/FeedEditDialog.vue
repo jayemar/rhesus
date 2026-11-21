@@ -115,10 +115,7 @@
         </div>
 
         <label class="field-label">Category</label>
-        <select v-model.number="catId" class="field-select">
-          <option :value="0">Uncategorized</option>
-          <option v-for="c in categories" :key="c.id" :value="c.id">{{ c.title }}</option>
-        </select>
+        <CategorySelect ref="categorySelect" v-model="catId" :categories="categories" class="field-select" />
 
         <label class="field-label">Notes</label>
         <textarea v-model="note" class="field-input note-input" placeholder="Feed notes" rows="3" />
@@ -152,6 +149,7 @@ import { ExternalLink, Loader2, Rss, X } from 'lucide-vue-next'
 import { getAllFeeds, getAllCategories, getFeedNotes, getFeedSiteUrls, editFeed, deleteFeed, uploadFeedIcon, removeFeedIcon, fetchIconFromUrl, findSiteIcon, refreshFeed, logUnsubscribeReason } from '@/api/feeds'
 import { ApiError } from '@/api/client'
 import ConfirmDialog from '@/components/ConfirmDialog.vue'
+import CategorySelect from './CategorySelect.vue'
 import { useFeedsStore } from '@/stores/feeds'
 import type { ApiFeed, ApiCategory } from '@/types/api'
 
@@ -168,6 +166,7 @@ const title = ref('')
 const feedUrl = ref('')
 const siteUrl = ref('')
 const catId = ref(0)
+const categorySelect = ref<InstanceType<typeof CategorySelect> | null>(null)
 const note = ref('')
 const saving = ref(false)
 
@@ -316,6 +315,12 @@ async function onRemoveIcon() {
 
 async function save() {
   if (!feed.value) return
+  // A new category name typed but not yet entered
+  try {
+    await categorySelect.value?.commit()
+  } catch {
+    return // the name box shows the error
+  }
   saving.value = true
   try {
     const newTitle = title.value.trim() || feed.value.title

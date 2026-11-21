@@ -60,6 +60,13 @@ export async function getAllCategories(): Promise<ApiCategory[]> {
   return call<ApiCategory[]>('getCategories', { include_empty: true })
 }
 
+// Creates a top-level category, or returns the existing one with that title
+// (ignoring case). Rhesus plugin API - the core API has no call for this.
+export async function createCategory(title: string): Promise<ApiCategory> {
+  const res = await call<{ id: number; title: string }>('createCategory', { title })
+  return { id: res.id, title: res.title, unread: 0 }
+}
+
 export async function deleteFeed(feedId: number): Promise<void> {
   await call('unsubscribeFeed', { feed_id: feedId })
 }

@@ -181,4 +181,11 @@ function clean($str) { return $str; }
 
 function __($str) { return $str; }
 
+// A 1x1 transparent PNG, valid enough for mime_content_type() to detect as
+// image/png without needing a real file on disk (still written to a temp
+// file, same as fetchIconFromUrl() itself does, so mime sniffing behaves
+// identically to production).
+// Shared by the tests in namespace Tests.
+define('Tests\\PNG_1PX', "\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x06\x00\x00\x00\x1f\x15\xc4\x89\x00\x00\x00\x0aIDATx\x9cc\x00\x01\x00\x00\x05\x00\x01\x0d\x0a\x2d\xb4\x00\x00\x00\x00IEND\xaeB`\x82");
+
 require_once __DIR__ . '/../init.php';

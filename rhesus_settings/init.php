@@ -25,6 +25,7 @@ class Rhesus_Settings extends Plugin {
         $host->add_api_method("deleteFilter", $this);
         $host->add_api_method("setFilterEnabled", $this);
         $host->add_api_method("editFeed", $this);
+        $host->add_api_method("createCategory", $this);
         $host->add_api_method("getFeedNotes", $this);
         $host->add_api_method("getFeedSiteUrls", $this);
         $host->add_api_method("removeFeedIcon", $this);
@@ -365,6 +366,37 @@ class Rhesus_Settings extends Plugin {
         if (!$sth->fetch()) return [1, ["error" => "FILTER_NOT_FOUND"]];
         $pdo->prepare("UPDATE ttrss_filters2 SET enabled = ? WHERE id = ?")->execute([$enabled, $id]);
         return [0, ["ok" => true]];
+    }
+
+    // Creates a top-level category, or returns the user's existing one with
+    // the same title (ignoring case), so picking "New category..." twice
+    // with the same name doesn't make duplicates. The core API has no call
+    // for this.
+    // Called via: POST /tt-rss/api/ {"op":"createCategory","sid":"...","title":"..."}
+    public function createCategory(): array {
+        $title = trim($_REQUEST['title'] ?? '');
+        if ($title === '') {
+            return [1, ["error" => "MISSING_TITLE"]];
+        }
+        $uid = $_SESSION['uid'] ?? null;
+        if ($uid === null) {
+            return [1, ["error" => "NOT_LOGGED_IN"]];
+        }
+        $title = mb_substr($title, 0, 200);
+        foreach (ORM::for_table('ttrss_feed_categories')->where('owner_uid', $uid)->find_many() as $cat) {
+            if (mb_strtolower($cat->title) === mb_strtolower($title)) {
+                return [0, ["id" => (int)$cat->id, "title" => $cat->title, "created" => false]];
+            }
+        }
+        $cat = ORM::for_table('ttrss_feed_categories')->create();
+        $cat->set([
+            'owner_uid' => $uid,
+            'parent_cat' => null,
+            'order_id' => 0,
+            'title' => $title,
+        ]);
+        $cat->save();
+        return [0, ["id" => (int)$cat->id(), "title" => $title, "created" => true]];
     }
 
     // Updates a feed's title and/or category.

@@ -66,7 +66,22 @@ class FakeOrmRow
         return $this;
     }
 
-    public function save(): bool { return true; }
+    // Set by ORM::create(): save() then adds the row to its table with the
+    // next id, like an insert. Rows from seed() are already in their table.
+    public ?string $pendingTable = null;
+
+    public function save(): bool
+    {
+        if ($this->pendingTable !== null) {
+            $rows = ORM::$tables[$this->pendingTable] ?? [];
+            $this->data['id'] = 1 + max([0, ...array_map(fn($r) => (int)$r->id, $rows)]);
+            ORM::$tables[$this->pendingTable][] = $this;
+            $this->pendingTable = null;
+        }
+        return true;
+    }
+
+    public function id() { return $this->data['id'] ?? null; }
 
     public function toArray(): array { return $this->data; }
 }
@@ -96,10 +111,28 @@ class ORM
         return $o;
     }
 
-    public function where($conditions): self
+    public function where($conditions, $value = null): self
     {
-        $this->where = is_array($conditions) ? $conditions : [];
+        $this->where = is_array($conditions) ? $conditions : [$conditions => $value];
         return $this;
+    }
+
+    public function create(): FakeOrmRow
+    {
+        $row = new FakeOrmRow();
+        $row->pendingTable = $this->table;
+        return $row;
+    }
+
+    /** @return FakeOrmRow[] */
+    public function find_many(): array
+    {
+        return array_values(array_filter(self::$tables[$this->table] ?? [], function ($row) {
+            foreach ($this->where as $k => $v) {
+                if ($row->$k != $v) return false;
+            }
+            return true;
+        }));
     }
 
     public function find_one($id = null)

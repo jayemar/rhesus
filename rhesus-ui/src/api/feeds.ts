@@ -133,6 +133,13 @@ export async function fetchIconFromUrl(feedId: number, url: string): Promise<voi
   await call('fetchIconFromUrl', { feed_id: feedId, url })
 }
 
+// Finds the favicon on a site's pages and sets it as the feed's icon (see
+// rhesus_settings's site_icon_finder.php). url defaults, server-side, to
+// the feed's site URL.
+export async function findSiteIcon(feedId: number, url?: string): Promise<void> {
+  await call('findSiteIcon', url ? { feed_id: feedId, url } : { feed_id: feedId })
+}
+
 export async function importOpml(content: string): Promise<void> {
   await call('importOpml', { content })
 }

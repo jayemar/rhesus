@@ -28,6 +28,13 @@
             />
           </label>
           <button
+            class="icon-btn"
+            type="button"
+            title="Use the favicon from the site URL below"
+            :disabled="uploadingIcon"
+            @click="onFindSiteIcon"
+          >Use site icon</button>
+          <button
             v-if="feed.has_icon"
             class="icon-btn"
             type="button"
@@ -41,7 +48,7 @@
               v-model="iconUrlInput"
               class="field-input icon-url-input"
               type="url"
-              placeholder="Or paste an icon URL..."
+              placeholder="Or paste an icon or site URL..."
               autocomplete="off"
               autocapitalize="off"
               autocorrect="off"
@@ -142,7 +149,7 @@
 <script setup lang="ts">
 import { ref, computed, onMounted } from 'vue'
 import { ExternalLink, Loader2, Rss, X } from 'lucide-vue-next'
-import { getAllFeeds, getAllCategories, getFeedNotes, getFeedSiteUrls, editFeed, deleteFeed, uploadFeedIcon, removeFeedIcon, fetchIconFromUrl, refreshFeed, logUnsubscribeReason } from '@/api/feeds'
+import { getAllFeeds, getAllCategories, getFeedNotes, getFeedSiteUrls, editFeed, deleteFeed, uploadFeedIcon, removeFeedIcon, fetchIconFromUrl, findSiteIcon, refreshFeed, logUnsubscribeReason } from '@/api/feeds'
 import { ApiError } from '@/api/client'
 import ConfirmDialog from '@/components/ConfirmDialog.vue'
 import { useFeedsStore } from '@/stores/feeds'
@@ -218,6 +225,8 @@ function friendlyIconError(code: string, detectedType?: string): string {
       return 'Invalid URL (must be http/https on a standard port, and not a private address).'
     case 'FETCH_FAILED':
       return 'Could not fetch an icon from that URL.'
+    case 'NO_ICON_FOUND':
+      return "Couldn't find a usable icon on that site (SVG-only icons aren't supported)."
     default:
       return 'Failed to set icon.'
   }
@@ -265,6 +274,25 @@ async function onFetchIconUrl() {
     feedsStore.loadTree()
   } catch (e) {
     iconError.value = e instanceof ApiError ? friendlyIconError(e.code, e.message) : 'Failed to fetch icon.'
+  } finally {
+    uploadingIcon.value = false
+  }
+}
+
+// Looks on the Site URL field's page (as currently typed, so a corrected URL
+// works before saving), or the server's own idea of the site if it's empty.
+async function onFindSiteIcon() {
+  if (!feed.value) return
+  iconError.value = null
+  uploadingIcon.value = true
+  try {
+    await findSiteIcon(feed.value.id, siteUrl.value.trim() || undefined)
+    feed.value.has_icon = true
+    iconFailed.value = false
+    iconVersion.value += 1
+    feedsStore.loadTree()
+  } catch (e) {
+    iconError.value = e instanceof ApiError ? friendlyIconError(e.code, e.message) : 'Failed to find an icon.'
   } finally {
     uploadingIcon.value = false
   }
@@ -364,6 +392,7 @@ h3 {
   display: flex;
   align-items: center;
   gap: 8px;
+  flex-wrap: wrap;
   margin-bottom: 12px;
 }
 

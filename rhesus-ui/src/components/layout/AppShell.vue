@@ -585,6 +585,36 @@ watch(sidebarCollapsed, (collapsed) => {
   }
 })
 
+// Above the mobile breakpoint, opening or closing the sidebar animates
+// .main-content's margin-left, so the article cards re-wrap to a new width
+// and grow or shrink in height while scrollY stays put - the list appears to
+// jump by however much the cards above the viewport changed height. Keep
+// the top-most visible card at the same distance from the top of the window
+// instead, correcting every frame until the transition ends. Runs before
+// the DOM update (watch's default 'pre' flush) so the card and its position
+// are read at the old width.
+const TOPBAR_SELECTOR = '.topbar'
+let sidebarAnchorFrame = 0
+watch(sidebarCollapsed, () => {
+  if (window.matchMedia('(max-width: 600px)').matches) return
+  cancelAnimationFrame(sidebarAnchorFrame)
+  const topbarBottom = document.querySelector(TOPBAR_SELECTOR)?.getBoundingClientRect().bottom ?? 0
+  const cards = document.querySelectorAll<HTMLElement>('.main-content [data-id]')
+  const anchor = Array.from(cards).find((el) => el.getBoundingClientRect().bottom > topbarBottom)
+  if (!anchor || window.scrollY === 0) return
+  const offset = anchor.getBoundingClientRect().top
+  const main = document.querySelector<HTMLElement>('.main-content')
+  const duration = main ? parseFloat(getComputedStyle(main).transitionDuration) * 1000 || 0 : 0
+  const until = performance.now() + duration + 100
+  const keep = () => {
+    if (!anchor.isConnected) return
+    const drift = anchor.getBoundingClientRect().top - offset
+    if (Math.abs(drift) >= 1) window.scrollBy(0, drift)
+    if (performance.now() < until) sidebarAnchorFrame = requestAnimationFrame(keep)
+  }
+  sidebarAnchorFrame = requestAnimationFrame(keep)
+})
+
 // Clear the tag-derived prefill once the filter manager closes, so reopening
 // it normally (e.g. via the sidebar button) starts at the blank list again.
 watch(showFilterManager, (open) => {

@@ -46,6 +46,7 @@ class Rhesus_Settings extends Plugin implements IVirtualFeed {
         $host->add_hook(PluginHost::HOOK_RENDER_ARTICLE_API, $this);
         $host->add_hook(PluginHost::HOOK_HOUSE_KEEPING, $this);
         $host->add_hook(PluginHost::HOOK_SANITIZE, $this);
+        $host->add_hook(PluginHost::HOOK_FETCH_FEED, $this);
     }
 
     // TT-RSS's JSON API never returns date_entered (the column headline
@@ -110,6 +111,78 @@ class Rhesus_Settings extends Plugin implements IVirtualFeed {
             },
             $html
         );
+    }
+
+    // --- Feed reader user agent fallback ---
+    //
+    // TTRSS_HTTP_USER_AGENT (homelab .env) is set to a Chrome user agent, because some
+    // sites refuse anything that doesn't look like a browser. Others do the
+    // opposite: they refuse a request that claims to be Chrome without
+    // Chrome's other headers (Fedi.Garden's Mastodon server returns 403),
+    // and accept a feed reader that says what it is.
+    //
+    // So when a feed's last fetch failed with a 403, this fetches it with
+    // TT-RSS's own feed-reader user agent instead. If that works, the feed
+    // keeps using it; if it later stops working, the feed goes back to the
+    // normal fetch. A feed it didn't help isn't retried for a week, so a
+    // feed that's simply gone doesn't get fetched twice every update.
+    // Feeds with a login are left to TT-RSS.
+    const FEED_READER_UA_RETRY_DAYS = 7;
+
+    public static function feedReaderUserAgent(): string {
+        return sprintf('Tiny Tiny RSS/%s (https://github.com/tt-rss/tt-rss)', Config::get_version());
+    }
+
+    // Whether a TT-RSS fetch error is the site refusing the request.
+    public static function isForbiddenError(?string $last_error): bool {
+        return (bool)preg_match('/\b403\b/', (string)$last_error);
+    }
+
+    /**
+     * Whether to fetch a feed with the feed-reader user agent.
+     * @param array{works: bool, checked_at: int}|null $state What's known
+     *   from earlier tries, or null if it was never tried.
+     */
+    public static function useFeedReaderUserAgent(?array $state, ?string $last_error, int $now): bool {
+        if ($state && $state['works']) return true;
+        if (!self::isForbiddenError($last_error)) return false;
+        return !$state || $state['checked_at'] < $now - self::FEED_READER_UA_RETRY_DAYS * 86400;
+    }
+
+    public function hook_fetch_feed($feed_data, $fetch_url, $owner_uid, $feed, $last_article_timestamp, $auth_login, $auth_pass) {
+        if ($feed_data || $auth_login || !$fetch_url) return $feed_data;
+        $pdo = Db::pdo();
+        $pdo->exec("
+            CREATE TABLE IF NOT EXISTS ttrss_plugin_rhesus_feed_reader_ua (
+                feed_id INTEGER PRIMARY KEY REFERENCES ttrss_feeds(id) ON DELETE CASCADE,
+                works BOOLEAN NOT NULL,
+                checked_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )
+        ");
+        $sth = $pdo->prepare("SELECT f.last_error, u.works, u.checked_at
+            FROM ttrss_feeds f LEFT JOIN ttrss_plugin_rhesus_feed_reader_ua u ON u.feed_id = f.id
+            WHERE f.id = ?");
+        $sth->execute([$feed]);
+        $row = $sth->fetch(PDO::FETCH_ASSOC);
+        if (!$row) return $feed_data;
+        $state = $row['works'] === null ? null
+            : ['works' => (bool)$row['works'], 'checked_at' => (int)strtotime($row['checked_at'])];
+        if (!self::useFeedReaderUserAgent($state, $row['last_error'], time())) return $feed_data;
+
+        $data = UrlHelper::fetch([
+            'url' => $fetch_url,
+            'useragent' => self::feedReaderUserAgent(),
+            'timeout' => Config::get(Config::FEED_FETCH_TIMEOUT),
+        ]);
+        $data = is_string($data) ? trim($data) : '';
+        $works = $data !== '';
+        Debug::log("Rhesus_Settings: feed $feed with the feed reader user agent: " .
+            ($works ? 'OK' : UrlHelper::$fetch_last_error), Debug::LOG_VERBOSE);
+        $pdo->prepare("INSERT INTO ttrss_plugin_rhesus_feed_reader_ua (feed_id, works) VALUES (?, ?)
+            ON CONFLICT (feed_id) DO UPDATE SET works = EXCLUDED.works, checked_at = CURRENT_TIMESTAMP")
+            ->execute([$feed, $works ? 'true' : 'false']);
+        // On failure TT-RSS goes on to its normal fetch
+        return $works ? $data : $feed_data;
     }
 
     // Fix common XML malformations in raw feed content before LibXML parsing.

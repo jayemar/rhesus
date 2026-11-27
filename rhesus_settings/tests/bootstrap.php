@@ -21,6 +21,7 @@ class PluginHost
     const HOOK_RENDER_ARTICLE_API = 3;
     const HOOK_HOUSE_KEEPING = 4;
     const HOOK_SANITIZE = 5;
+    const HOOK_FETCH_FEED = 6;
 
     public function add_hook($hook, $plugin, $priority = 10) { return true; }
     public function add_api_method($method, $plugin) { return true; }

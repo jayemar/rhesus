@@ -43,6 +43,7 @@ class Rhesus_Settings extends Plugin {
         $host->add_hook(PluginHost::HOOK_FEED_FETCHED, $this);
         $host->add_hook(PluginHost::HOOK_RENDER_ARTICLE_API, $this);
         $host->add_hook(PluginHost::HOOK_HOUSE_KEEPING, $this);
+        $host->add_hook(PluginHost::HOOK_SANITIZE, $this);
     }
 
     // TT-RSS's JSON API never returns date_entered (the column headline
@@ -80,6 +81,23 @@ class Rhesus_Settings extends Plugin {
         }
 
         return $article;
+    }
+
+    // TT-RSS's sanitizer strips every class and data-* attribute right
+    // after this hook, which loses WordPress's mark for a paragraph or
+    // group block given a background color (a series note, a correction
+    // box). This marks it role="note" instead (ARIA for a set-off aside),
+    // which survives, so Rhesus can show it as a highlight box (see
+    // siteRules.ts). Runs at display time, so it applies to articles
+    // already stored too.
+    public function hook_sanitize($doc, $site_url, $allowed_elements, $disallowed_attributes, $article_id) {
+        $has = fn(string $c) => "contains(concat(' ', normalize-space(@class), ' '), ' $c ')";
+        $xpath = new DOMXPath($doc);
+        $boxes = $xpath->query("//p[{$has('has-background')}] | //div[{$has('wp-block-group')} and {$has('has-background')}]");
+        foreach ($boxes ?: [] as $el) {
+            if (!$el->hasAttribute('role')) $el->setAttribute('role', 'note');
+        }
+        return [$doc, $allowed_elements, $disallowed_attributes];
     }
 
     private function fix_unescaped_data_attribute_quotes(string $html): string {

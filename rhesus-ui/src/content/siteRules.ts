@@ -54,6 +54,22 @@ export const SITE_RULES: SiteRule[] = [
       })
     },
   },
+  {
+    // A paragraph or group given a background color in the block editor:
+    // series notes, corrections, "how we reported this" boxes. Feed content
+    // reaches us with its classes stripped by TT-RSS, so the plugin's
+    // hook_sanitize() marks those blocks role="note" first. A note-role
+    // paragraph or div from any other site is a set-off aside too.
+    site: 'WordPress block editor',
+    example: 'https://voiceofsandiego.org/2026/11/25/la-jolla-cove-is-headed-toward-a-partial-closure-after-a-year-of-internet-virality-some-say-its-not-enough/',
+    apply(doc) {
+      doc.querySelectorAll('p.has-background, div.wp-block-group.has-background, p[role="note"], div[role="note"]').forEach((el) => {
+        // Not a box inside a box (a colored paragraph in a colored group)
+        if (el.parentElement?.closest(`.${HIGHLIGHT_BOX_CLASS}, div.wp-block-group.has-background, div[role="note"]`)) return
+        el.classList.add(HIGHLIGHT_BOX_CLASS)
+      })
+    },
+  },
 ]
 
 export function applySiteRules(doc: Document): void {

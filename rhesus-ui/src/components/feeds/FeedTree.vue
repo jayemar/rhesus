@@ -56,7 +56,35 @@
           <span class="cat-title">{{ item.name }}</span>
           <span v-if="item.unread > 0" class="feed-unread">{{ item.unread }}</span>
         </button>
-        <div v-if="openCats.has(item.bare_id)" class="category-feeds">
+        <div v-if="openCats.has(item.bare_id) && item.bare_id === -1" class="category-feeds">
+          <FeedItem
+            v-for="feed in splitLists(item.items ?? []).main"
+            :key="feed.id"
+            :item="feed"
+            :selected="isFeedSelected(feed)"
+            :always-show-count="feed.bare_id === -4 && feed.viewMode === 'unread'"
+            @select="selectFeed(feed)"
+          />
+          <template v-if="splitLists(item.items ?? []).more.length">
+            <button class="more-row" :aria-expanded="listsMoreOpen" @click="listsMoreOpen = !listsMoreOpen">
+              <span class="chevron">
+                <ChevronDown v-if="listsMoreOpen" :size="12" />
+                <ChevronRight v-else :size="12" />
+              </span>
+              <span class="cat-title">More</span>
+            </button>
+            <div v-if="listsMoreOpen" class="more-feeds">
+              <FeedItem
+                v-for="feed in splitLists(item.items ?? []).more"
+                :key="feed.id"
+                :item="feed"
+                :selected="isFeedSelected(feed)"
+                @select="selectFeed(feed)"
+              />
+            </div>
+          </template>
+        </div>
+        <div v-else-if="openCats.has(item.bare_id)" class="category-feeds">
           <FeedItem
             v-for="feed in item.items ?? []"
             :key="feed.id"
@@ -88,7 +116,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, onMounted, watch } from 'vue'
 import { storeToRefs } from 'pinia'
 import { useRouter, useRoute } from 'vue-router'
 import { useFeedsStore } from '@/stores/feeds'
@@ -332,6 +360,38 @@ const organizedTree = computed((): TreeRow[] => {
   return result
 })
 
+// The Lists shown up front, in this order. The rest (Fresh, Published,
+// Archived, Recently read, any other plugin's lists) go under "More",
+// collapsed by default. Recently opened is the plugin's virtual feed, whose
+// id depends on plugin load order, so it's matched by title.
+const MAIN_LISTS: ((f: ApiFeedTreeItem) => boolean)[] = [
+  (f) => f.bare_id === -4 && !f.viewMode, // All articles
+  (f) => f.bare_id === -4 && f.viewMode === 'unread', // Unread articles
+  (f) => f.bare_id === -1, // Starred articles
+  (f) => f.bare_id < -128 && f.name === 'Recently opened',
+]
+
+function splitLists(items: ApiFeedTreeItem[]): { main: ApiFeedTreeItem[]; more: ApiFeedTreeItem[] } {
+  const main: ApiFeedTreeItem[] = []
+  for (const matches of MAIN_LISTS) {
+    const found = items.find(matches)
+    if (found) main.push(found)
+  }
+  return { main, more: items.filter((f) => !main.includes(f)) }
+}
+
+const listsMoreOpen = ref(false)
+
+// Opening a list that's under More (by link or reload) shows it
+watch(
+  [() => route.fullPath, tree],
+  () => {
+    const lists = organizedTree.value.find((i) => i.type === 'category' && i.bare_id === -1) as ApiFeedTreeItem | undefined
+    if (lists && splitLists(lists.items ?? []).more.some(isFeedSelected)) listsMoreOpen.value = true
+  },
+  { immediate: true },
+)
+
 function isFeedSelected(feed: ApiFeedTreeItem): boolean {
   if (feed.type === 'category') {
     return route.name === 'category' && String(feed.bare_id) === route.params.id
@@ -403,6 +463,28 @@ function selectFeed(item: ApiFeedTreeItem) {
 }
 
 .subcategory-feeds {
+  padding-left: 12px;
+}
+
+/* Same box as a FeedItem row, so it lines up with the lists above it */
+.more-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 12px 6px 22px;
+  text-align: left;
+  font-size: var(--font-size-base);
+  color: var(--color-text-muted);
+  transition: background var(--transition-fast);
+}
+
+.more-row:hover {
+  background: var(--color-surface-raised);
+  color: var(--color-text-primary);
+}
+
+.more-feeds {
   padding-left: 12px;
 }
 

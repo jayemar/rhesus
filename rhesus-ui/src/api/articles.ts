@@ -38,6 +38,11 @@ export async function getHeadlines(opts: GetHeadlinesOptions): Promise<ApiArticl
   })
 }
 
+// Records an open in the reader, for the plugin's "Recently opened" list.
+export async function markArticleOpened(id: number): Promise<void> {
+  await call('markArticleOpened', { article_id: id })
+}
+
 export async function getArticle(id: number): Promise<ApiArticle> {
   const articles = await call<ApiArticle[]>('getArticle', { article_id: id })
   if (!articles[0]) throw new Error('Article not found')

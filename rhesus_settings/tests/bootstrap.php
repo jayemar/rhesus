@@ -24,8 +24,22 @@ class PluginHost
 
     public function add_hook($hook, $plugin, $priority = 10) { return true; }
     public function add_api_method($method, $plugin) { return true; }
+    public function add_feed($cat_id, $title, $icon, $plugin) { return 0; }
     public function get($plugin, $key, $default = null) { return $default; }
     public function set($plugin, $key, $value) { return true; }
+}
+
+interface IVirtualFeed
+{
+    function get_unread(int $feed_id): int;
+    function get_total(int $feed_id): int;
+    function get_headlines(int $feed_id, array $options): array;
+}
+
+class Feeds
+{
+    const CATEGORY_SPECIAL = -1;
+    const FEED_ALL = -4;
 }
 
 class Plugin

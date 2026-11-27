@@ -1,7 +1,7 @@
 <?php
 require_once __DIR__ . '/site_icon_finder.php';
 
-class Rhesus_Settings extends Plugin {
+class Rhesus_Settings extends Plugin implements IVirtualFeed {
 
     private $host;
 
@@ -39,6 +39,8 @@ class Rhesus_Settings extends Plugin {
         $host->add_api_method("getLabelCounts", $this);
         $host->add_api_method("getAllArticlesCount", $this);
         $host->add_api_method("refetchArticle", $this);
+        $host->add_api_method("markArticleOpened", $this);
+        $host->add_feed(Feeds::CATEGORY_SPECIAL, self::RECENTLY_OPENED_TITLE, 'history', $this);
         $host->add_hook(PluginHost::HOOK_HEADLINES_CUSTOM_SORT_OVERRIDE, $this);
         $host->add_hook(PluginHost::HOOK_FEED_FETCHED, $this);
         $host->add_hook(PluginHost::HOOK_RENDER_ARTICLE_API, $this);
@@ -471,6 +473,92 @@ class Rhesus_Settings extends Plugin {
         }
         $feed->save();
         return [0, ["status" => "OK"]];
+    }
+
+    // --- Recently opened ---
+    //
+    // TT-RSS's own "Recently read" list goes by when an article was marked
+    // read, which includes swiping it away or scrolling past it. This one
+    // only has the articles actually opened in the reader, most recent
+    // first. It's a plugin virtual feed, so it shows up under Lists in the
+    // feed tree and is read with getHeadlines like any other feed; its id
+    // (around -129) depends on plugin load order, so Rhesus finds it by
+    // title.
+    const RECENTLY_OPENED_TITLE = 'Recently opened';
+    // Opens kept per user; older ones are dropped as new ones come in.
+    const RECENTLY_OPENED_KEEP = 1000;
+
+    private static bool $openedTableReady = false;
+
+    private function ensureOpenedTable(): void {
+        if (self::$openedTableReady) return;
+        Db::pdo()->exec("
+            CREATE TABLE IF NOT EXISTS ttrss_plugin_rhesus_opened (
+                owner_uid INTEGER NOT NULL REFERENCES ttrss_users(id) ON DELETE CASCADE,
+                ref_id INTEGER NOT NULL REFERENCES ttrss_entries(id) ON DELETE CASCADE,
+                opened_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                PRIMARY KEY (owner_uid, ref_id)
+            );
+            CREATE INDEX IF NOT EXISTS ttrss_plugin_rhesus_opened_recent
+                ON ttrss_plugin_rhesus_opened (owner_uid, opened_at DESC);
+        ");
+        self::$openedTableReady = true;
+    }
+
+    // Records that the user opened an article in the reader.
+    // Called via: POST /tt-rss/api/ {"op":"markArticleOpened","sid":"...","article_id":N}
+    public function markArticleOpened(): array {
+        $article_id = (int)($_REQUEST['article_id'] ?? 0);
+        if (!$article_id) {
+            return [1, ["error" => "MISSING_ARTICLE_ID"]];
+        }
+        $uid = $_SESSION['uid'] ?? null;
+        if ($uid === null) {
+            return [1, ["error" => "NOT_LOGGED_IN"]];
+        }
+        $this->ensureOpenedTable();
+        $pdo = Db::pdo();
+        $sth = $pdo->prepare("INSERT INTO ttrss_plugin_rhesus_opened (owner_uid, ref_id)
+            SELECT owner_uid, ref_id FROM ttrss_user_entries WHERE owner_uid = ? AND ref_id = ?
+            ON CONFLICT (owner_uid, ref_id) DO UPDATE SET opened_at = CURRENT_TIMESTAMP");
+        $sth->execute([$uid, $article_id]);
+        if ($sth->rowCount() === 0) {
+            return [1, ["error" => "ARTICLE_NOT_FOUND"]];
+        }
+        $pdo->prepare("DELETE FROM ttrss_plugin_rhesus_opened WHERE owner_uid = ? AND opened_at < (
+                SELECT opened_at FROM ttrss_plugin_rhesus_opened WHERE owner_uid = ?
+                ORDER BY opened_at DESC OFFSET " . (self::RECENTLY_OPENED_KEEP - 1) . " LIMIT 1)")
+            ->execute([$uid, $uid]);
+        return [0, ["status" => "OK"]];
+    }
+
+    // IVirtualFeed: the headlines for "Recently opened".
+    public function get_headlines(int $feed_id, array $options): array {
+        $uid = (int)($_SESSION['uid'] ?? 0);
+        $this->ensureOpenedTable();
+        $opened = "(SELECT o.opened_at FROM ttrss_plugin_rhesus_opened o
+            WHERE o.owner_uid = $uid AND o.ref_id = ttrss_entries.id)";
+        return Feeds::_get_headlines(array_merge($options, [
+            // "All articles" includes archived articles and adds each
+            // article's feed title; the strategy narrows it to opened ones
+            "feed" => Feeds::FEED_ALL,
+            "override_strategy" => "ttrss_entries.id IN
+                (SELECT ref_id FROM ttrss_plugin_rhesus_opened WHERE owner_uid = $uid)",
+            "override_order" => "$opened DESC",
+            "ignore_vfeed_group" => true,
+        ]));
+    }
+
+    // IVirtualFeed: no unread badge; opened articles are read.
+    public function get_unread(int $feed_id): int {
+        return 0;
+    }
+
+    public function get_total(int $feed_id): int {
+        $this->ensureOpenedTable();
+        $sth = Db::pdo()->prepare("SELECT COUNT(*) FROM ttrss_plugin_rhesus_opened WHERE owner_uid = ?");
+        $sth->execute([$_SESSION['uid'] ?? 0]);
+        return (int)$sth->fetchColumn();
     }
 
     // Returns the current user's {feed_id: note} map, decoded from plugin storage.

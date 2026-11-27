@@ -1,6 +1,6 @@
 import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
-import { getHeadlines, getArticle, updateArticle, ArticleField, ArticleMode } from '@/api/articles'
+import { getHeadlines, getArticle, markArticleOpened, updateArticle, ArticleField, ArticleMode } from '@/api/articles'
 import { useSettingsStore } from '@/stores/settings'
 import type { ApiArticle } from '@/types/api'
 
@@ -179,9 +179,14 @@ export const useArticlesStore = defineStore('articles', () => {
     }
   }
 
-  function select(id: number | null) {
+  // recordOpen: false when reopening the article that was open before a
+  // reload, which isn't a new open for "Recently opened".
+  function select(id: number | null, recordOpen = true) {
     selectedId.value = id
     if (id !== null) {
+      if (recordOpen) {
+        markArticleOpened(id).catch((err) => console.error('markArticleOpened failed', id, err))
+      }
       const article = articles.value.find((a) => a.id === id)
       if (article?.unread) markRead(id, true)
       if (!article?.content) fetchContent(id)
@@ -207,7 +212,7 @@ export const useArticlesStore = defineStore('articles', () => {
         return false
       }
     }
-    select(id)
+    select(id, false)
     return true
   }
 

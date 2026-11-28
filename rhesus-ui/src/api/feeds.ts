@@ -9,8 +9,11 @@ export async function getFeedTree(): Promise<ApiFeedTreeItem[]> {
   return res.categories.items ?? []
 }
 
+// Subscribed feeds only. TT-RSS's "all feeds" also lists plugin virtual feeds
+// (like "Recently opened"), which have negative ids and no feed_url.
 export async function getAllFeeds(): Promise<ApiFeed[]> {
-  return call<ApiFeed[]>('getFeeds', { cat_id: -3, unread_only: false, include_nested: false })
+  const feeds = await call<ApiFeed[]>('getFeeds', { cat_id: -3, unread_only: false, include_nested: false })
+  return feeds.filter((f) => f.id > 0)
 }
 
 export async function getStarredCount(): Promise<number> {

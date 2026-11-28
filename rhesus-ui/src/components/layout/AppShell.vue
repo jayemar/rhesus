@@ -120,7 +120,7 @@
           @keydown.esc="closeFeedEditor"
         >
           <button class="settings-close" title="Close" @click="closeFeedEditor"><X :size="14" /></button>
-          <FeedEditor />
+          <FeedEditor @open-feed="openFeedFromEditor" />
         </div>
       </Transition>
       <Transition name="overlay">
@@ -860,6 +860,19 @@ async function logout() {
 function toggleSettings() {
   closeFeedEditor()
   showSettings.value = !showSettings.value
+}
+
+// Close the panel, then show the feed. Closing goes back past the history
+// entry the panel pushed, so the route change waits for that popstate;
+// otherwise the back-step would land on the route we were on before.
+function openFeedFromEditor(feedId: number) {
+  if (!feedEditorHistoryPushed.value) {
+    showFeedEditor.value = false
+    goToFeed(feedId)
+    return
+  }
+  window.addEventListener('popstate', () => setTimeout(() => goToFeed(feedId)), { once: true })
+  closeFeedEditor()
 }
 
 function toggleFeedEditor() {

@@ -136,7 +136,12 @@
               />
               <Rss v-else class="feed-row-icon feed-row-icon--placeholder" :size="14" />
               <div class="feed-title-col">
-                <span class="feed-title" :title="feed.feed_url">{{ feed.title }}</span>
+                <a
+                  class="feed-title"
+                  :href="`#/feed/${feed.id}`"
+                  :title="`Open ${feed.title}`"
+                  @click.prevent="emit('open-feed', feed.id)"
+                >{{ feed.title }}</a>
                 <span v-if="expandedErrorId === feed.id" class="feed-error-msg" :title="feed.last_error">{{ interpretError(feed.last_error ?? '') }}</span>
                 <span v-if="expandedNoteId === feed.id" class="feed-note-text">{{ feedNotes[feed.id] }}</span>
               </div>
@@ -217,6 +222,8 @@ import { useFeedsStore } from '@/stores/feeds'
 import { useAddFeed } from '@/composables/useAddFeed'
 import { getSid } from '@/api/client'
 import type { ApiFeed, ApiCategory } from '@/types/api'
+
+const emit = defineEmits<{ 'open-feed': [feedId: number] }>()
 
 const feedsStore = useFeedsStore()
 
@@ -783,9 +790,15 @@ img.feed-row-icon {
 .feed-title {
   font-size: var(--font-size-sm);
   color: var(--color-text-primary);
+  text-decoration: none;
+  cursor: pointer;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.feed-title:hover {
+  text-decoration: underline;
 }
 
 .feed-error-msg {

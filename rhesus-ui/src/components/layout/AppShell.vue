@@ -627,12 +627,36 @@ watch(showFilterManager, (open) => {
 // whatever real history entry preceded this page). Pushes its own entry on
 // open, mirroring the article overlay below, so there's always something
 // for the back button to consume.
+//
+// Opening it from the sidebar pushes that entry while the sidebar is still
+// open (on mobile it hides the list entirely), so the browser records the
+// list's scroll position from before the sidebar closed and restores that
+// on the way back. Track the list's settled position while the panel is
+// open instead, and put it back after the pop. Chrome applies its own
+// restore after popstate, so ours waits two frames to land after it; that
+// restore also happens after popstate has stopped the tracking below.
+let scrollYBeforeFeedEditor: number | null = null
+let skipFeedEditorScrollRestore = false
+function trackFeedEditorScroll() {
+  if (showFeedEditor.value) scrollYBeforeFeedEditor = window.scrollY
+}
+window.addEventListener('scroll', trackFeedEditorScroll, { passive: true })
+onBeforeUnmount(() => window.removeEventListener('scroll', trackFeedEditorScroll))
 watch(showFeedEditor, (isOpen, wasOpen) => {
   if (isOpen && !wasOpen) {
     history.pushState({ feedEditorOverlay: true }, '')
     feedEditorHistoryPushed.value = true
+    nextTick(trackFeedEditorScroll)
   }
 })
+
+function restoreScrollAfterFeedEditor() {
+  const y = scrollYBeforeFeedEditor
+  scrollYBeforeFeedEditor = null
+  if (skipFeedEditorScrollRestore) { skipFeedEditorScrollRestore = false; return }
+  if (y === null) return
+  requestAnimationFrame(() => requestAnimationFrame(() => window.scrollTo(0, y)))
+}
 
 function closeFeedEditor() {
   if (feedEditorHistoryPushed.value) {
@@ -721,6 +745,7 @@ function onPopState() {
   if (showFeedEditor.value) {
     feedEditorHistoryPushed.value = false
     showFeedEditor.value = false
+    restoreScrollAfterFeedEditor()
     return
   }
   // The label popup consumes a back-press to close itself rather than
@@ -871,6 +896,8 @@ function openFeedFromEditor(feedId: number) {
     goToFeed(feedId)
     return
   }
+  // A different feed's list starts at the top, not where this one was.
+  skipFeedEditorScrollRestore = true
   window.addEventListener('popstate', () => setTimeout(() => goToFeed(feedId)), { once: true })
   closeFeedEditor()
 }

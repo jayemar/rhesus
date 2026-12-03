@@ -209,6 +209,9 @@ class UrlHelper
     public static $next_result = false;
     public static string $fetch_last_error = 'mock fetch error';
     public static string $fetch_effective_url = '';
+    public static string $fetch_last_content_type = '';
+    // Per-URL content types (default '')
+    public static array $content_types = [];
     // Per-URL results, checked before $next_result (URLs not listed get it)
     public static array $responses = [];
     /** @var string[] Every URL fetched, in order */
@@ -220,15 +223,52 @@ class UrlHelper
         self::$fetch_last_error = 'mock fetch error';
         self::$fetch_effective_url = '';
         self::$responses = [];
+        self::$content_types = [];
         self::$fetched = [];
+        self::$fetch_last_content_type = '';
     }
 
     public static function fetch(array $opts)
     {
         self::$fetched[] = $opts['url'];
         self::$fetch_effective_url = $opts['url'];
+        self::$fetch_last_content_type = self::$content_types[$opts['url']] ?? '';
         return array_key_exists($opts['url'], self::$responses)
             ? self::$responses[$opts['url']] : self::$next_result;
+    }
+}
+
+// Just enough of TT-RSS's FeedParser for RSS 2.0 documents.
+class FakeFeedItem
+{
+    public function __construct(private \SimpleXMLElement $item) {}
+    public function get_title() { return (string)$this->item->title; }
+    public function get_link() { return (string)$this->item->link; }
+}
+
+class FeedParser
+{
+    private ?\SimpleXMLElement $xml = null;
+
+    public function __construct(private string $data) {}
+
+    public function init(): bool
+    {
+        $xml = @simplexml_load_string($this->data);
+        if (!$xml || !isset($xml->channel)) return false;
+        $this->xml = $xml;
+        return true;
+    }
+
+    public function error() { return 'not a feed'; }
+    public function get_title() { return (string)$this->xml->channel->title; }
+    public function get_link() { return (string)$this->xml->channel->link; }
+
+    public function get_items(): array
+    {
+        $items = [];
+        foreach ($this->xml->channel->item as $item) $items[] = new FakeFeedItem($item);
+        return $items;
     }
 }
 

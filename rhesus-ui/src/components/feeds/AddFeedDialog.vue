@@ -39,14 +39,15 @@
       <div v-if="feedChoices" class="feed-choices">
         <p class="feed-choices-label">Multiple feeds found - select one:</p>
         <button
-          v-for="(title, url) in feedChoices"
-          :key="url"
+          v-for="choice in feedChoices"
+          :key="choice.url"
           class="feed-choice-btn"
           :disabled="adding"
-          @click="selectFeedChoice(url)"
+          @click="selectFeedChoice(choice.url)"
         >
-          <span class="feed-choice-title">{{ title || url }}</span>
-          <span v-if="title" class="feed-choice-url">{{ url }}</span>
+          <span class="feed-choice-title">{{ choice.title || choice.url }}</span>
+          <span v-if="choice.sample" class="feed-choice-sample">Latest: {{ choice.sample }}</span>
+          <span v-if="choice.title" class="feed-choice-url">{{ choice.url }}</span>
         </button>
       </div>
     </div>
@@ -260,6 +261,11 @@ onMounted(async () => {
 .feed-choice-title {
   font-size: var(--font-size-sm);
   color: var(--color-text-primary);
+}
+
+.feed-choice-sample {
+  font-size: var(--font-size-xs, 11px);
+  color: var(--color-text-secondary);
 }
 
 .feed-choice-url {

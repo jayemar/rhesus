@@ -154,8 +154,16 @@ export async function importOpml(content: string): Promise<void> {
   await call('importOpml', { content })
 }
 
-export async function resolveSubscribeUrl(url: string): Promise<{ url: string; discovered: boolean }> {
-  return call<{ url: string; discovered: boolean }>('resolveSubscribeUrl', { url })
+export interface FeedChoice {
+  url: string
+  title: string
+  // The newest item's title - feeds of one site often share a title.
+  sample?: string
+}
+
+// Either the feed to subscribe to, or several for the user to pick from.
+export async function resolveSubscribeUrl(url: string): Promise<{ url?: string; choices?: FeedChoice[]; discovered: boolean }> {
+  return call<{ url?: string; choices?: FeedChoice[]; discovered: boolean }>('resolveSubscribeUrl', { url })
 }
 
 export interface FeedPreviewItem {

@@ -1,6 +1,6 @@
 import { ref } from 'vue'
 import { addFeed, editFeed, resolveSubscribeUrl, previewFeed, logFeedSubscribed } from '@/api/feeds'
-import type { FeedPreview } from '@/api/feeds'
+import type { FeedChoice, FeedPreview } from '@/api/feeds'
 import { ApiError } from '@/api/client'
 import { useFeedsStore } from '@/stores/feeds'
 
@@ -15,7 +15,7 @@ export function useAddFeed(onSubscribed?: () => void | Promise<void>) {
   const adding = ref(false)
   const addError = ref<string | null>(null)
   const addSuccess = ref<string | null>(null)
-  const feedChoices = ref<Record<string, string> | null>(null)
+  const feedChoices = ref<FeedChoice[] | null>(null)
 
   const previewUrl = ref<string | null>(null)
   const previewLoading = ref(false)
@@ -54,7 +54,9 @@ export function useAddFeed(onSubscribed?: () => void | Promise<void>) {
       } else if (result.code === 3) {
         addError.value = 'No feed found at that URL.'
       } else if (result.code === 4) {
-        feedChoices.value = result.feeds ?? null
+        feedChoices.value = result.feeds
+          ? Object.entries(result.feeds).map(([url, title]) => ({ url, title }))
+          : null
         if (!feedChoices.value) addError.value = 'Multiple feeds found - please use a direct feed URL.'
       } else if (result.code === 5) {
         addError.value = result.message ? `Could not fetch feed: ${result.message}` : 'Could not fetch feed.'
@@ -119,7 +121,8 @@ export function useAddFeed(onSubscribed?: () => void | Promise<void>) {
     feedChoices.value = null
     try {
       const resolved = await resolveSubscribeUrl(url)
-      await startPreview(resolved.url)
+      if (resolved.choices?.length) feedChoices.value = resolved.choices
+      else await startPreview(resolved.url ?? url)
     } catch (e) {
       if (e instanceof ApiError) {
         const messages: Record<string, string> = {

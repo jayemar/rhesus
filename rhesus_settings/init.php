@@ -1323,8 +1323,9 @@ class Rhesus_Settings extends Plugin implements IVirtualFeed {
         return in_array(strtolower($host), $this->trustedUrlHosts(), true);
     }
 
-    // Fetches url and, if HTML with exactly one autodiscovery feed link, returns
-    // the discovered feed URL. Otherwise returns the original URL unchanged.
+    // resolveSubscribeUrl() fetches url and, if HTML with one autodiscovery
+    // feed link, returns the discovered feed URL; with several, it returns
+    // them as choices for the user to pick from.
     // Works around a TT-RSS bug where subscribeToFeed returns code 6 because it
     // fails to re-fetch content after extracting the autodiscovered feed URL.
     // Blocks anything other than plain http(s) on standard ports, and any
@@ -1407,16 +1408,33 @@ class Rhesus_Settings extends Plugin implements IVirtualFeed {
         if ($contents) {
             $ct = UrlHelper::$fetch_last_content_type ?? '';
             if (str_contains($ct, 'html')) {
-                $feedUrls = $this->extractFeedLinks($url, $contents);
-                if (count($feedUrls) === 1) return [0, ["url" => $feedUrls[0], "discovered" => true]];
-                if (count($feedUrls) > 1) {
-                    // Multiple feeds found: prefer the one matching the root /feed/ path,
-                    // otherwise take the first. This avoids a second request to TT-RSS
-                    // that would re-trigger autodiscovery (and potentially hit WAF rate limits).
-                    $parsed_origin = parse_url($url);
-                    $root_feed = $parsed_origin['scheme'] . '://' . $parsed_origin['host'] . '/feed/';
-                    $best = in_array($root_feed, $feedUrls) ? $root_feed : $feedUrls[0];
-                    return [0, ["url" => $best, "discovered" => true]];
+                $links = $this->extractFeedLinks($url, $contents);
+                if ($links) {
+                    $candidates = array_keys($links);
+                    if (count($candidates) === 1) return [0, ["url" => $candidates[0], "discovered" => true]];
+
+                    // Several feeds: describe each so the user can pick one,
+                    // dropping candidates that aren't feeds and ones that
+                    // repeat an earlier feed's items.
+                    $choices = [];
+                    $seen_first_items = [];
+                    foreach ($candidates as $candidate) {
+                        $info = $this->describeFeed($candidate);
+                        if (!$info) continue;
+                        if ($info["first_link"] !== '') {
+                            if (isset($seen_first_items[$info["first_link"]])) continue;
+                            $seen_first_items[$info["first_link"]] = true;
+                        }
+                        $choices[] = [
+                            "url" => $candidate,
+                            "title" => $info["title"] ?: ($links[$candidate] ?? ''),
+                            "sample" => $info["sample"],
+                        ];
+                    }
+                    if (count($choices) === 1) return [0, ["url" => $choices[0]["url"], "discovered" => true]];
+                    if (count($choices) > 1) return [0, ["choices" => $choices, "discovered" => true]];
+                    // None parsed: hand the first one on so the preview shows why.
+                    return [0, ["url" => $candidates[0], "discovered" => true]];
                 }
             } elseif (str_contains($ct, 'rss') || str_contains($ct, 'atom') || str_contains($ct, 'xml')) {
                 return [0, ["url" => $url, "discovered" => false]];
@@ -1447,12 +1465,13 @@ class Rhesus_Settings extends Plugin implements IVirtualFeed {
         return [0, ["url" => $url, "discovered" => false]];
     }
 
+    // Feed links a page advertises, as [url => title], in page order.
     private function extractFeedLinks(string $baseUrl, string $html): array {
         $dom = new DOMDocument();
         @$dom->loadHTML($html);
         $xpath = new DOMXPath($dom);
         $links = $xpath->query('//link[@rel="alternate"]');
-        $feedUrls = [];
+        $feeds = [];
         foreach ($links as $link) {
             $type = $link->getAttribute('type');
             $href = $link->getAttribute('href');
@@ -1463,9 +1482,26 @@ class Rhesus_Settings extends Plugin implements IVirtualFeed {
                     ? $parsed['scheme'] . '://' . $parsed['host'] . $href
                     : rtrim($baseUrl, '/') . '/' . $href;
             }
-            $feedUrls[] = $href;
+            if (!isset($feeds[$href])) $feeds[$href] = trim($link->getAttribute('title'));
         }
-        return $feedUrls;
+        return $feeds;
+    }
+
+    // Fetches and parses a candidate feed for the picker: its title, its
+    // newest item's title (the sample - feeds of one site often share a
+    // title) and link. Null if it can't be fetched or isn't a feed.
+    private function describeFeed(string $url): ?array {
+        if ($this->validateFetchUrl($url)) return null;
+        $contents = UrlHelper::fetch(['url' => $url]);
+        if (!$contents) return null;
+        $fp = new FeedParser($contents);
+        if (!$fp->init()) return null;
+        $first = $fp->get_items()[0] ?? null;
+        return [
+            "title" => trim((string)$fp->get_title()),
+            "sample" => $first ? trim(strip_tags((string)$first->get_title())) : '',
+            "first_link" => $first ? (string)$first->get_link() : '',
+        ];
     }
 
     private function default_settings(): array {
